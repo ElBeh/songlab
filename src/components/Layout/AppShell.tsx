@@ -32,6 +32,8 @@ import { SyncStatus } from './SyncStatus';
 import { JoinPromptDialog } from './JoinPromptDialog';
 import { NotationPanel } from '../Tabs/NotationPanel';
 import { SongbookView } from '../Songbook/SongbookView';
+import { SectionStrip } from '../Player/SectionStrip';
+import { ViewModeToggle, type SheetViewMode } from './ViewModeToggle';
 import { SongbookEditor } from '../Songbook/SongbookEditor';
 import { selectMetronomeTimeline, type ScoreTimelineSource } from '../../services/tempoMap';
 import type { TimelineBar } from '../../types';
@@ -63,7 +65,6 @@ import { ToolsMenu } from './ToolsMenu';
 import { StandaloneMetronome } from '../Tools/StandaloneMetronome';
 import { FretboardEditor } from '../Tools/FretboardEditor';
 
-const VIEW_MODE_LABELS = { notation: 'Notation', ascii: 'ASCII', songbook: 'Songbook' } as const;
 
 export default function AppShell() {
   const [showMarkerForm, setShowMarkerForm] = useState(false);
@@ -87,8 +88,10 @@ export default function AppShell() {
     }
   }, []);
   // Sheet view mode; 'notation' falls back to ASCII while no GP file is loaded
-  const [tabMode, setTabMode] = useState<'ascii' | 'notation' | 'songbook'>('notation');
+  const [tabMode, setTabMode] = useState<SheetViewMode>('notation');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // Visible sheet panel (notation, songbook, ASCII), mirrored by the session section strip
+  const [sheetPanel, setSheetPanel] = useState<HTMLElement | null>(null);
   const [showRemoteControl, setShowRemoteControl] = useState(false);
   const [showMetronome, setShowMetronome] = useState(false);
   const [showFretboard, setShowFretboard] = useState(false);
@@ -632,8 +635,15 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
     }
   }, [baseHandleReady, addToast, wavesurferRef, playbackSetIsPlaying]);
 
-  // Auto-play pure dummy songs after setlist advance (band mode)
   const activeSongId = useSongStore((state) => state.activeSongId);
+
+  // On song switch: start at the top of the page. The page is the scroll
+  // container, so the previous song's scroll position would carry over.
+  useEffect(() => {
+    if (activeSongId) window.scrollTo({ top: 0 });
+  }, [activeSongId]);
+
+  // Auto-play pure dummy songs after setlist advance (band mode)
   useEffect(() => {
     if (pendingAutoPlayRef.current && isPureDummy) {
       pendingAutoPlayRef.current = false;
@@ -839,6 +849,16 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
           onCreateDummy={() => setShowDummyDialog(true)}
         />
 
+        {/* Session mode: vertical song overview instead of the waveform */}
+        {isSession && hasPlayer && (
+          <SectionStrip
+            duration={duration}
+            currentTime={currentTime}
+            panel={sheetPanel}
+            onSeek={isViewer ? undefined : handleSeekTo}
+          />
+        )}
+
         <main className='flex-1 flex flex-col gap-4 p-6 overflow-y-auto relative'>
           <CountInIndicator />
           {/* Drop zone (only in practice mode when no active song) */}
@@ -899,48 +919,69 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
           {/* Player (dummy or real) */}
           {hasPlayer && activeSong && (
             <>
-              {/* Title bar */}
-                <div className='flex items-center'>
-                  <h2 className='font-mono text-slate-300 truncate'>
-                    {activeSong.title}
-                    {isDummy && (
-                      <span className='ml-2 text-xs text-slate-500'>(no audio)</span>
-                    )}
-                  </h2>
-                <div className='flex-1 flex justify-center'>
+              {/* Title bar. Session mode: sheet switch left, title centered,
+                  control panel right – one row to save height */}
+                <div
+                  className={isSession
+                    ? `grid items-center gap-4
+                       grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]`
+                    : 'flex items-center'}
+                >
                   {isSession && (
-                    isViewer ? (
-                      <div
-                        className='rounded-lg px-6 py-2 font-mono text-sm'
-                        style={{
-                          backgroundColor: syncedAutoAdvance ? '#166534' : '#334155',
-                          color: syncedAutoAdvance ? '#bbf7d0' : '#94a3b8',
-                          border: syncedAutoAdvance ? '1px solid #22c55e' : '1px solid #475569',
-                          opacity: 0.7,
-                        }}
-                      >
-                        {syncedAutoAdvance ? '▸ Auto-play next song' : '▸ Manual next song'}
-                      </div>
-                    ) : (
-                    <button
-                      onClick={() => useModeStore.getState().setAutoAdvance(!autoAdvance)}
-                      className='rounded-lg px-6 py-2 font-mono text-sm transition-colors'
-                      style={{
-                        backgroundColor: autoAdvance ? '#166534' : '#334155',
-                        color: autoAdvance ? '#bbf7d0' : '#94a3b8',
-                        border: autoAdvance ? '1px solid #22c55e' : '1px solid #475569',
-                      }}
-                      title='Toggle auto-advance to next song'
-                    >
-                      {autoAdvance ? '▸ Auto-play next song' : '▸ Manual next song'}
-                    </button>
-                    )
+                    <ViewModeToggle viewMode={viewMode} hasGpFile={hasGpFile} onChange={setTabMode} />
                   )}
-                </div>
-                <div className='flex items-center gap-3'>
+                  {/* Session mode: title in a box matching the control panel's height */}
+                  <div
+                    className={isSession
+                      ? `min-w-0 max-w-full self-stretch justify-self-center flex items-center
+                         bg-slate-800 rounded-lg px-4`
+                      : 'min-w-0'}
+                  >
+                    <h2 className={`font-mono text-slate-300 truncate ${isSession ? 'text-center' : ''}`}>
+                      {activeSong.title}
+                      {isDummy && (
+                        <span className='ml-2 text-xs text-slate-500'>(no audio)</span>
+                      )}
+                    </h2>
+                  </div>
+                  {!isSession && <div className='flex-1' />}
+                <div className={`flex items-center gap-3 ${isSession ? 'justify-self-end' : ''}`}>
+                  {/* Viewer: read-only auto-advance state of the host
+                      (the host toggles it via "autoplay" in the control panel) */}
+                  {isSession && isViewer && (
+                    <div className='bg-slate-800 rounded-lg px-4 py-2 flex items-center'>
+                      <span
+                        className='px-3 py-1 rounded font-mono text-xs'
+                        style={{
+                          backgroundColor: syncedAutoAdvance ? '#22c55e' : '#334155',
+                          color: syncedAutoAdvance ? '#fff' : '#94a3b8',
+                        }}
+                        title={syncedAutoAdvance
+                          ? 'Host auto-plays the next song'
+                          : 'Host starts the next song manually'}
+                      >
+                        autoplay
+                      </span>
+                    </div>
+                  )}
                   {/* Session mode: compact play/pause + reset (host only) */}
                   {isSession && !isViewer && (
                     <div className='bg-slate-800 rounded-lg px-4 py-2 flex items-center gap-2'>
+                      {/* Auto-advance to the next song when the current one ends */}
+                      <button
+                        onClick={() => useModeStore.getState().setAutoAdvance(!autoAdvance)}
+                        className='px-3 py-1 rounded font-mono text-xs transition-colors'
+                        style={{
+                          backgroundColor: autoAdvance ? '#22c55e' : '#334155',
+                          color: autoAdvance ? '#fff' : '#94a3b8',
+                        }}
+                        aria-pressed={autoAdvance}
+                        title='Auto-play the next song when this one ends'
+                      >
+                        autoplay
+                      </button>
+                      <div className='w-px h-6 bg-slate-600' />
+
                       <button
                         onClick={handlePlayPauseWithCountIn}
                         className='w-8 h-8 flex items-center justify-center rounded-full
@@ -990,39 +1031,41 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
                         </>
                       )}
 
-                      <div className='w-px h-6 bg-slate-600' />
-
                       {!isDummy && (
-                        <div className='bg-slate-800 rounded-lg px-4 py-2 flex items-center'>
-                          <VolumeControl />
-                        </div>
+                        <>
+                          <div className='w-px h-6 bg-slate-600' />
+                          <div className='bg-slate-800 rounded-lg px-4 py-2 flex items-center'>
+                            <VolumeControl />
+                          </div>
+                        </>
                       )}
-
-
                     </div>
                   )}
 
                 </div>
               </div>
 
-              {/* Waveform */}
-              {(isDummy || isViewer) ? (
-                <DummyWaveform
-                  duration={duration}
-                  currentTime={currentTime}
-                  height={isSession ? 32 : 96}
-                  onSeek={isViewer ? undefined : handleSeekTo}
-                />
-              ) : (
-                <WaveformPlayer
-                  audioUrl={audioFile.audioUrl!}
-                  height={isSession ? 32 : 96}
-                  onReady={handleReady}
-                  onTimeUpdate={playback.handleTimeUpdate}
-                  onFinish={playback.handleFinish}
-                  wavesurferRef={playback.wavesurferRef}
-                />
-              )}
+              {/* Waveform – hidden in session mode (SectionStrip shows the position).
+                  Stays mounted: wavesurfer owns the audio element. */}
+              <div className={isSession ? 'hidden' : undefined}>
+                {(isDummy || isViewer) ? (
+                  <DummyWaveform
+                    duration={duration}
+                    currentTime={currentTime}
+                    height={96}
+                    onSeek={isViewer ? undefined : handleSeekTo}
+                  />
+                ) : (
+                  <WaveformPlayer
+                    audioUrl={audioFile.audioUrl!}
+                    height={96}
+                    onReady={handleReady}
+                    onTimeUpdate={playback.handleTimeUpdate}
+                    onFinish={playback.handleFinish}
+                    wavesurferRef={playback.wavesurferRef}
+                  />
+                )}
+              </div>
 
               {/* Countdown overlay (band mode auto-advance) */}
               {setlistAdvance.isCountingDown && !isViewer && (
@@ -1160,34 +1203,23 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
               {/* Tab section */}
               {activeSong && (
                 <div className='relative flex flex-col gap-2 flex-1 min-h-64'>
+                  {/* Session mode: divider between title bar and sheet (16px on both sides,
+                      like the edit mode's sheet bar: main gap above, pt-2 + gap-2 below) */}
+                  {isSession && <div className='border-t border-slate-700 pt-2' />}
+
+                  {/* Sheet bar – edit mode only; session mode has the switch in the title bar */}
+                  {!isSession && (
                   <div className='border-t border-slate-700 pt-4 flex items-center
                                   justify-between'>
                     <div className='flex items-center gap-3'>
-                      <h3 className='text-xs font-mono text-slate-400 uppercase tracking-widest'>
-                        Sheet
-                      </h3>
-
-                      {/* View mode toggle: Notation (only with GP file) / ASCII / Songbook */}
-                      <div className='flex bg-slate-800 rounded p-0.5 font-mono text-xs'>
-                        {(['notation', 'ascii', 'songbook'] as const)
-                          .filter((value) => value !== 'notation' || hasGpFile)
-                          .map((value) => (
-                          <button
-                            key={value}
-                            onClick={() => setTabMode(value)}
-                            className='px-2 py-0.5 rounded transition-colors'
-                            style={{
-                              backgroundColor: viewMode === value ? '#6366f1' : 'transparent',
-                              color: viewMode === value ? '#fff' : '#64748b',
-                            }}
-                          >
-                            {VIEW_MODE_LABELS[value]}
-                          </button>
-                        ))}
-                      </div>
+                      <ViewModeToggle
+                        viewMode={viewMode}
+                        hasGpFile={hasGpFile}
+                        onChange={setTabMode}
+                      />
 
                       {/* Edit toggle (ASCII and songbook). Without markers the whole-song tab is edited */}
-                      {viewMode !== 'notation' && !isSession && (
+                      {viewMode !== 'notation' && (
                         <button
                           onClick={() => setEditMode((v) => !v)}
                           className='self-start px-3 py-1 text-sm font-mono rounded
@@ -1204,7 +1236,7 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
                       )}
 
                       {/* GP file import button (no GP file yet) */}
-                      {!hasGpFile && !isSession && (
+                      {!hasGpFile && (
                         <label className='px-2 py-1 text-xs font-mono rounded cursor-pointer
                                           transition-colors bg-slate-700 hover:bg-slate-600
                                           text-slate-300'>
@@ -1219,7 +1251,7 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
                       )}
 
                       {/* Remove GP file button */}
-                      {hasGpFile && !isSession && (
+                      {hasGpFile && (
                         <button
                           onClick={() => activeSong && gpFile.removeGp(activeSong.id)}
                           className='px-2 py-1 text-xs font-mono rounded transition-colors
@@ -1231,7 +1263,7 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
                       )}
 
                       {/* Import markers from the songbook sections (songbook mode only) */}
-                      {viewMode === 'songbook' && hasSongbookSections && !isSession && (
+                      {viewMode === 'songbook' && hasSongbookSections && (
                         <button
                           onClick={handleSongbookMarkerImport}
                           className='px-2 py-1 text-xs font-mono rounded transition-colors
@@ -1242,7 +1274,7 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
                       )}
 
                       {/* Import markers from GP file */}
-                      {hasGpFile && !isSession && (
+                      {hasGpFile && (
                         <button
                           onClick={handleGpMarkerImport}
                           className='px-2 py-1 text-xs font-mono rounded transition-colors
@@ -1253,6 +1285,7 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
                       )}
                     </div>
                   </div>
+                  )}
 
                   {/* Notation panel stays mounted while a GP file is loaded, also in
                       songbook and ASCII view: its alphaTab instance is the synth
@@ -1265,6 +1298,9 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
                     >
                     <NotationPanel
                       isVisible={viewMode === 'notation'}
+                      // Only the visible view may report its panel: the hidden notation
+                      // panel mounts/unmounts with the GP file and would reset it
+                      panelRef={viewMode === 'notation' ? setSheetPanel : undefined}
                       gpData={gpFile.activeGpData!}
                       songId={activeSong!.id}
                       enableSynth={isAlphaSynth || (isAudioGp && isViewer)}
@@ -1290,11 +1326,14 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
                       <SongbookEditor song={activeSong} />
                     ) : activeSong.chordSheet ? (
                       <SongbookView
+                        key={activeSong.id}
                         chordSheet={activeSong.chordSheet}
                         activeMarker={selectedMarker}
+                        isPlaying={isPlaying}
+                        panelRef={setSheetPanel}
                       />
                     ) : (
-                      <div className='flex-1 min-h-48 flex items-center justify-center
+                      <div ref={setSheetPanel} className='flex-1 min-h-48 flex items-center justify-center
                                       bg-slate-900 rounded-lg border border-slate-700
                                       text-slate-600 font-mono text-sm'>
                         {isSession ? 'No songbook for this song' : 'No songbook yet. Click Edit Songbook to add lyrics and chords.'}
@@ -1315,6 +1354,7 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
                             sectionEnd={selectedMarkerEnd}
                             songDuration={duration}
                             isViewer={isViewer}
+                            panelRef={setSheetPanel}
                           />
                         )}
                       </>

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useSongStore } from '../../stores/useSongStore';
-import { Volume2 } from 'lucide-react';
-import { ICON_SIZE } from '../../utils/iconSizes';
+import { VolumeSlider } from './VolumeSlider';
 
 export function VolumeControl() {
   const activeSongId = useSongStore((state) => state.activeSongId);
@@ -33,24 +32,13 @@ export function VolumeControl() {
   }; */
 
   return (
-    <div className='flex items-center gap-3 font-mono text-xs'>
-      <span className='text-slate-400'><Volume2 size={ICON_SIZE.LABEL} /></span>
-
-      <input
-        type='range'
-        min={0}
-        max={1}
-        step={0.01}
+    <div className='flex items-center gap-3'>
+      <VolumeSlider
         value={displayVolume}
-        onChange={(e) => setLocalVolume(parseFloat(e.target.value))}
-        onMouseUp={(e) => handleVolumeCommit(parseFloat((e.target as HTMLInputElement).value))}
-        className='w-24 accent-indigo-500'
-        title={`Volume: ${Math.round(displayVolume * 100)}%`}
+        onChange={setLocalVolume}
+        onCommit={handleVolumeCommit}
+        ariaLabel='Song volume'
       />
-
-      <span className='text-slate-400 w-8'>
-        {Math.round(displayVolume * 100)}%
-      </span>
 
 {/*       {isNormalized && (
         <button

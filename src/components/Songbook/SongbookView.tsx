@@ -3,7 +3,7 @@ import { ChordOverview } from './ChordOverview';
 import { parseChordPro, type SheetLine, type SheetSection } from '../../utils/chordSheetParser';
 import { findSectionForMarker } from '../../utils/songbookSectionMatch';
 import { scrollWithLookahead } from '../../utils/scrollLookahead';
-import { useResizablePanelHeight } from '../../hooks/useResizablePanelHeight';
+import { useFitToContentHeight } from '../../hooks/useFitToContentHeight';
 import { PanelResizeHandle } from '../Common/PanelResizeHandle';
 import { ZoomControls } from '../Common/ZoomControls';
 import { usePersistedScale } from '../../hooks/usePersistedScale';
@@ -12,14 +12,15 @@ import type { SectionMarker } from '../../types';
 /** Elements of the next section kept in view: its heading plus two lines */
 const LOOKAHEAD_ELEMENTS = 3;
 
-/** Same default as the notation panel */
-const DEFAULT_PANEL_HEIGHT = 400;
-
 interface SongbookViewProps {
   /** Raw ChordPro text of the song */
   chordSheet: string;
   /** Active section marker, used to highlight and scroll to its section */
   activeMarker: SectionMarker | null;
+  /** Playback state; auto-scroll only runs during playback */
+  isPlaying: boolean;
+  /** Receives the songbook box element (e.g. for the session mode section strip) */
+  panelRef?: (el: HTMLElement | null) => void;
 }
 
 function LyricsLine({ line }: { line: Extract<SheetLine, { type: 'lyrics' }> }) {
@@ -81,16 +82,16 @@ function SectionView({ section, isActive }: { section: SheetSection; isActive: b
 
 /**
  * Read-only songbook: title and chord overview stay fixed on top, the sections
- * scroll in a resizable panel below (like the notation panel)
+ * follow in a resizable panel below. The panel starts expanded to the whole
+ * song; once made smaller, the sections scroll inside it.
  */
-export function SongbookView({ chordSheet, activeMarker }: SongbookViewProps) {
+export function SongbookView({ chordSheet, activeMarker, isPlaying, panelRef }: SongbookViewProps) {
   const sectionRefs = useRef<(HTMLElement | null)[]>([]);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Own height once resized; until then the notation panel's height (page mode)
-  const { height, isResizing, startResize, adjustHeight } = useResizablePanelHeight({
-    configKey: 'songbookPanelHeight',
-    fallbackConfigKey: 'notationPanelHeightPage',
-    defaultHeight: DEFAULT_PANEL_HEIGHT,
+  // Expanded to the whole song by default; a manual size lasts until the next mount
+  const { height, isResizing, startResize, adjustHeight } = useFitToContentHeight({
+    containerRef: scrollContainerRef,
   });
 
   // Text zoom persisted per device (config store, not exported)
@@ -105,11 +106,22 @@ export function SongbookView({ chordSheet, activeMarker }: SongbookViewProps) {
   const sheet = useMemo(() => parseChordPro(chordSheet), [chordSheet]);
   const activeIndex = findSectionForMarker(sheet.sections, activeMarker);
 
-  // Scroll the active section into view when it changes (playback or marker click)
+  // Values of the last effect run, to detect section changes and playback start
+  const lastActiveIndexRef = useRef(activeIndex);
+  const lastIsPlayingRef = useRef(isPlaying);
+
   // Scroll the active section into view together with the heading and first
   // two lines of the next section, so the end of the current part is visible.
-  // Runs only when the active section changes (playback or marker click).
+  // Like the notation and ASCII panels, it only follows playback: when playback
+  // starts and when the active section changes during playback. Opening the
+  // songbook and paused changes (seek, marker click, data loading) never scroll.
   useEffect(() => {
+    const sectionChanged = activeIndex !== lastActiveIndexRef.current;
+    const playbackStarted = isPlaying && !lastIsPlayingRef.current;
+    lastActiveIndexRef.current = activeIndex;
+    lastIsPlayingRef.current = isPlaying;
+    if (!isPlaying || (!sectionChanged && !playbackStarted)) return;
+
     const active = sectionRefs.current[activeIndex];
     if (!active) return;
     const nextSection = sectionRefs.current[activeIndex + 1]?.querySelector('section');
@@ -118,7 +130,7 @@ export function SongbookView({ chordSheet, activeMarker }: SongbookViewProps) {
       ? (nextLines[Math.min(LOOKAHEAD_ELEMENTS, nextLines.length) - 1] as HTMLElement)
       : active;
     scrollWithLookahead(active, lookahead);
-  }, [activeIndex]);
+  }, [activeIndex, isPlaying]);
 
   const meta = [
     sheet.key && `Key: ${sheet.key}`,
@@ -134,7 +146,10 @@ export function SongbookView({ chordSheet, activeMarker }: SongbookViewProps) {
         </div>
       </div>
 
-      <div className='bg-slate-900 rounded-lg p-4 border border-slate-700 flex flex-col gap-3'>
+      <div
+        ref={panelRef}
+        className='bg-slate-900 rounded-lg p-4 border border-slate-700 flex flex-col gap-3'
+      >
         {(sheet.title || sheet.artist || meta) && (
           <div className='flex flex-wrap items-baseline gap-x-3'>
             {sheet.title && <span className='text-lg font-semibold text-slate-100'>{sheet.title}</span>}
@@ -147,7 +162,11 @@ export function SongbookView({ chordSheet, activeMarker }: SongbookViewProps) {
 
         {/* Scroll container of the auto-scroll (found via overflow-y-auto).
             Text sizes inside are em-based, so the zoom scales all of them. */}
-        <div className='overflow-y-auto flex flex-col gap-3' style={{ height, fontSize: `${scale}rem` }}>
+        <div
+          ref={scrollContainerRef}
+          className='overflow-y-auto flex flex-col gap-3'
+          style={{ height: height ?? undefined, fontSize: `${scale}rem` }}
+        >
           {sheet.sections.map((section, i) => (
             <div key={i} ref={(el) => { sectionRefs.current[i] = el; }}>
               <SectionView section={section} isActive={i === activeIndex} />

@@ -1,4 +1,4 @@
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, useCallback } from 'react';
 import { useTabStore } from '../../stores/useTabStore';
 import { SheetBar } from './SheetBar';
 import type { SectionMarker } from '../../types';
@@ -15,6 +15,8 @@ interface TabViewerProps {
   /** Song duration in seconds, used for whole-song tab scrolling */
   songDuration: number;
   isViewer?: boolean;
+  /** Receives the tab box element (e.g. for the session mode section strip) */
+  panelRef?: (el: HTMLElement | null) => void;
 }
 
 export function TabViewer({
@@ -25,8 +27,17 @@ export function TabViewer({
   sectionEnd,
   songDuration,
   isViewer = false,
+  panelRef,
 }: TabViewerProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Own scroll ref plus the optional panelRef of the parent
+  const setScrollRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      scrollRef.current = el;
+      panelRef?.(el);
+    },
+    [panelRef],
+  );
 
   const activeSheetId = useTabStore((state) => state.activeSheetId);
   const tabs = useTabStore((state) => state.tabs);
@@ -58,7 +69,7 @@ export function TabViewer({
       <SheetBar songId={songId} isViewer={isViewer} />
 
       <div
-        ref={scrollRef}
+        ref={setScrollRef}
         className='flex-1 min-h-48 bg-slate-900 rounded-lg p-4 border border-slate-700
                    overflow-y-auto'
       >

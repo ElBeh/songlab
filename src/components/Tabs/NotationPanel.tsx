@@ -1,10 +1,11 @@
-import { useRef, useEffect, useState } from 'react';
+import { useRef, useEffect, useState, useCallback } from 'react';
 import * as alphaTab from '@coderline/alphatab';
 import { SyncOffsetEditor } from './SyncOffsetEditor';
 import { useExternalMediaSync, buildTempoMap, tickToElapsedMs } from '../../hooks/useExternalMediaSync';
 import { useResizablePanelHeight } from '../../hooks/useResizablePanelHeight';
 import { PanelResizeHandle } from '../Common/PanelResizeHandle';
 import { ZoomControls } from '../Common/ZoomControls';
+import { VolumeSlider } from '../Player/VolumeSlider';
 import { usePersistedScale } from '../../hooks/usePersistedScale';
 import { buildTimeline } from '../../services/tempoMap';
 import { analyzeTuning, formatTuning } from '../../utils/tuningPresets';
@@ -53,6 +54,8 @@ interface NotationPanelProps {
   }) => void;
     /** Fires when user clicks on a beat in notation (Audio + GP mode) */
   onSeek?: (time: number) => void;
+  /** Receives the render container; pass it only while the panel is the visible view */
+  panelRef?: (el: HTMLElement | null) => void;
 }
 
 export function NotationPanel({
@@ -72,8 +75,17 @@ export function NotationPanel({
   onTickUpdate,
   onScoreInfo,
   onSeek,
+  panelRef,
 }: NotationPanelProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Own ref plus the optional panelRef of the parent
+  const setContainerRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      containerRef.current = el;
+      panelRef?.(el);
+    },
+    [panelRef],
+  );
   const apiRef = useRef<alphaTab.AlphaTabApi | null>(null);
   const layoutRef = useRef<'page' | 'horizontal'>('horizontal');
 
@@ -130,8 +142,11 @@ export function NotationPanel({
       settings.player.playerMode = alphaTab.PlayerMode.Disabled;
     }
 
-    // Scroll is handled manually (see RAF effect below) – do not set
-    // scrollElement to avoid double-scroll conflicts with alphaTab internals.
+    // Scroll is handled manually (see the cursor-follow effect below). alphaTab's
+    // own cursor scroll is turned off: by default it scrolls the whole page to the
+    // cursor after every score load, also while the panel is hidden behind the
+    // songbook or ASCII view.
+    settings.player.scrollMode = alphaTab.ScrollMode.Off;
 
     const api = new alphaTab.AlphaTabApi(containerRef.current, settings);
 
@@ -450,6 +465,15 @@ export function NotationPanel({
           </button>
         )}
 
+        {/* Master volume, always visible next to the mixer (same look as the audio volume) */}
+        {enableSynth && tracks.length > 0 && (
+          <VolumeSlider
+            value={masterVolume}
+            onChange={handleMasterVolumeChange}
+            ariaLabel='Master volume'
+          />
+        )}
+
         {/* SoundFont loading indicator */}
         {synthLoading && (
           <span className='text-xs font-mono text-amber-400 animate-pulse'>
@@ -463,28 +487,6 @@ export function NotationPanel({
       {/* Mixer panel */}
       {showMixer && enableSynth && (
         <div className='bg-slate-800 rounded-lg p-3 flex flex-col gap-2'>
-          {/* Master volume */}
-          <div className='flex items-center gap-3'>
-            <span className='text-xs font-mono w-28 truncate text-slate-300 font-bold'>
-              Master
-            </span>
-            <input
-              type='range'
-              min={0}
-              max={100}
-              value={Math.round(masterVolume * 100)}
-              onChange={(e) =>
-                handleMasterVolumeChange(Number(e.target.value) / 100)
-              }
-              className='flex-1 h-1 accent-indigo-500'
-              style={{ maxWidth: '160px' }}
-              aria-label='Master volume'
-            />
-            <span className='text-xs font-mono text-slate-500 w-8 text-right'>
-              {Math.round(masterVolume * 100)}
-            </span>
-          </div>
-          <div className='border-t border-slate-700' />
           {trackStates.map((t) => (
             <div key={t.index} className='flex items-center gap-3'>
               {/* Track name */}
@@ -546,7 +548,7 @@ export function NotationPanel({
 
       {/* alphaTab render container */}
       <div
-        ref={containerRef}
+        ref={setContainerRef}
         className="overflow-auto bg-white rounded relative"
         style={{ height: panelMaxHeight }}
       />

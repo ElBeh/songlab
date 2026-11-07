@@ -1,9 +1,12 @@
 import type { WaveformDragState } from '../../hooks/useWaveformInteraction';
 import type { LoopRange } from '../../types';
 
-const START_COLOR = '#fbbf24';
-const END_COLOR = '#f87171';
-const REGION_COLOR = '#6366f1';
+/** Loop colors, shared with the session mode section strip */
+export const LOOP_COLORS = {
+  start: '#fbbf24',
+  end: '#f87171',
+  region: '#6366f1',
+} as const;
 
 interface LoopOverlayProps {
   /** Active loop range, null when no loop is set */
@@ -76,11 +79,15 @@ export function LoopOverlay({
   const abPreview = abStart !== null ? (
     <div
       className='absolute top-0 h-full w-px pointer-events-none'
-      style={{ left: `${(abStart / duration) * 100}%`, backgroundColor: START_COLOR, zIndex: 4 }}
+      style={{
+        left: `${(abStart / duration) * 100}%`,
+        backgroundColor: LOOP_COLORS.start,
+        zIndex: 4,
+      }}
     >
       <span
         className='absolute bottom-1 left-1 text-xs font-mono px-1 rounded'
-        style={{ backgroundColor: START_COLOR, color: '#000' }}
+        style={{ backgroundColor: LOOP_COLORS.start, color: '#000' }}
       >
         A
       </span>
@@ -103,21 +110,21 @@ export function LoopOverlay({
         style={{
           left: `${startPercent}%`,
           width: `${Math.max(0, endPercent - startPercent)}%`,
-          backgroundColor: REGION_COLOR,
+          backgroundColor: LOOP_COLORS.region,
           opacity: loopEnabled ? 0.25 : 0.1,
-          border: `1px solid ${loopEnabled ? REGION_COLOR : '#475569'}`,
+          border: `1px solid ${loopEnabled ? LOOP_COLORS.region : '#475569'}`,
         }}
       />
       <LoopHandle
         percent={startPercent}
-        color={START_COLOR}
+        color={LOOP_COLORS.start}
         label='A'
         ariaLabel='Loop start'
         onMouseDown={(e) => onHandleMouseDown(e, 'loopStart')}
       />
       <LoopHandle
         percent={endPercent}
-        color={END_COLOR}
+        color={LOOP_COLORS.end}
         label='B'
         ariaLabel='Loop end'
         onMouseDown={(e) => onHandleMouseDown(e, 'loopEnd')}
