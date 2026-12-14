@@ -27,12 +27,32 @@ export function ToastContainer() {
                         flex items-center gap-3 max-w-sm`}
           >
             <span className='flex-1'>{toast.message}</span>
-            <button
-              onClick={() => removeToast(toast.id)}
-              className='text-slate-500 hover:text-slate-300 transition-colors text-xs'
-            >
-              <X size={ICON_SIZE.ACTION} />
-            </button>
+            {toast.actions ? (
+              // Action toast: must be answered, so no close button
+              <div className='flex items-center gap-2 shrink-0'>
+                {toast.actions.map((action) => (
+                  <button
+                    key={action.label}
+                    onClick={() => {
+                      removeToast(toast.id);
+                      action.onClick();
+                    }}
+                    className='px-2 py-1 rounded bg-slate-700 hover:bg-slate-600
+                               text-slate-100 text-xs transition-colors'
+                  >
+                    {action.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <button
+                onClick={() => removeToast(toast.id)}
+                aria-label='Dismiss'
+                className='text-slate-500 hover:text-slate-300 transition-colors text-xs'
+              >
+                <X size={ICON_SIZE.ACTION} />
+              </button>
+            )}
           </div>
         );
       })}

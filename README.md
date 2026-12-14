@@ -99,7 +99,8 @@ Everything stays on your device — songs, files, and settings are stored locall
 - Real-time sync across devices on your local network (WebSocket via socket.io)
 - Host controls playback, song selection, and setlist navigation
 - Viewers see notation cursor, section markers, and their chosen instrument track
-- Remote Controller: control the host's transport and browse all setlists from a smartphone
+- Remote Controller: request control of the host's transport and browse all setlists from a smartphone
+- Viewers can ask the host for the next song; the host accepts or declines with one click
 - Auto-advance to next song with configurable countdown
 - GP files and all song data transferred to viewers automatically
 - Viewers keep their own setlists: the host's order appears in a separate "Band Sync" setlist and your previous setlist returns after disconnecting
@@ -142,7 +143,7 @@ One host, any number of viewers on the local network. Each member picks their ow
 <summary><strong>More screenshots</strong></summary>
 
 ### Smartphone Remote Controller
-Control the host from your smartphone: pick a song or section and take over transport control.
+Control the host from your smartphone: pick a song or section and request transport control.
 
 <p align="center">
   <img src="docs/screenshots/remotecontroller.png" alt="Remote Controller view on a smartphone" width="300">
@@ -203,7 +204,7 @@ Band Sync is designed for the **shared room** scenario: the band plays live, the
 
 - **Host** controls playback, song selection, and setlist navigation
 - **Viewers** are read-only and follow along with their chosen track or tab sheet
-- **Controllers** (e.g. a smartphone) can request transport control from the host
+- **Controllers** (e.g. a smartphone) control the transport: a viewer requests control and the host accepts, or the host grants it directly from the peer list. There is one controller at a time
 
 See [Run locally](#run-locally-solo-or-band-sync) for the server setup.
 
@@ -232,7 +233,7 @@ See [Run locally](#run-locally-solo-or-band-sync) for the server setup.
 ## Roadmap
 
 - **Multi-track notation** — render several instrument tracks at once
-- **Band Sync enhancements** — request next song, host-granted playback control, host promotion when the host disconnects, stable `.local` server address
+- **Band Sync enhancements** — host promotion when the host disconnects, stable `.local` server address
 - **ESP32 footpedal** — dedicated WiFi/BLE hardware controller
 - **Tauri desktop app** — native installer with bundled sync server (no terminal required)
 

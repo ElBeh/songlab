@@ -14,6 +14,7 @@ import type {
   SongDataPayload,
   SetlistSyncPayload,
   ControlCommand,
+  HostRequestKind,
 } from '../../shared/syncProtocol';
 import { useSyncStore } from '../stores/useSyncStore';
 
@@ -117,16 +118,42 @@ export function emitSetlistSync(payload: SetlistSyncPayload): void {
   _socket!.emit('setlist:sync', payload);
 }
 
-// --- Controller role ---
+// --- Host requests ---
 
-export function emitControllerRequest(): void {
-  if (!canEmit()) return;
-  _socket!.emit('controller:request');
+/**
+ * Viewer asks the host for control or the next song.
+ * Returns whether the request was sent, so the caller can mark it pending.
+ */
+export function emitRequest(kind: HostRequestKind): boolean {
+  if (!canEmit() || isHost()) return false;
+  if (kind === 'control' && useSyncStore.getState().isController) return false;
+  _socket!.emit('request:send', { kind });
+  return true;
 }
+
+/** Host answers a pending request. */
+export function emitRequestResponse(requestId: string, accept: boolean): void {
+  if (!canEmit() || !isHost()) return;
+  _socket!.emit('request:respond', { requestId, accept });
+}
+
+// --- Controller role ---
 
 export function emitControllerRelease(): void {
   if (!canEmit()) return;
   _socket!.emit('controller:release');
+}
+
+/** Host gives control to a viewer; replaces the current controller. */
+export function emitControllerGrant(peerId: string): void {
+  if (!canEmit() || !isHost()) return;
+  _socket!.emit('controller:grant', { peerId });
+}
+
+/** Host takes control away from the current controller. */
+export function emitControllerRevoke(): void {
+  if (!canEmit() || !isHost()) return;
+  _socket!.emit('controller:revoke');
 }
 
 // --- Controller transport commands ---

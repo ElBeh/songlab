@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { SyncRole, PeerInfo, SetlistInfoPayload } from '../../shared/syncProtocol';
+import type { SyncRole, PeerInfo, SetlistInfoPayload, HostRequestKind } from '../../shared/syncProtocol';
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected';
 
@@ -15,6 +15,9 @@ interface SyncStore {
   // Controller
   isController: boolean;
   controllerId: string | null;
+
+  // Own requests to the host that are still unanswered (viewer side)
+  pendingRequests: HostRequestKind[];
 
   // Synced playback (viewer receives from host)
   syncedTime: number;
@@ -37,6 +40,7 @@ interface SyncStore {
   setError: (error: string | null) => void;
   setController: (peerId: string) => void;
   clearController: () => void;
+  setRequestPending: (kind: HostRequestKind, pending: boolean) => void;
   setSyncedPlayback: (time: number, isPlaying: boolean, countdown?: number | null, autoAdvance?: boolean, tickPosition?: number | null, countInBeat?: number | null) => void;
   setSyncedSetlists: (setlists: SetlistInfoPayload[], activeSetlistId: string | null) => void;
   reset: () => void;
@@ -51,6 +55,7 @@ const initialState = {
   error: null,
   isController: false,
   controllerId: null,
+  pendingRequests: [] as HostRequestKind[],
   syncedTime: 0,
   syncedIsPlaying: false,
   syncedCountdown: null,
@@ -79,6 +84,11 @@ export const useSyncStore = create<SyncStore>((set) => ({
     isController: peerId === state.peerId,
   })),
   clearController: () => set({ controllerId: null, isController: false }),
+  setRequestPending: (kind, pending) => set((state) => ({
+    pendingRequests: pending
+      ? [...state.pendingRequests.filter((k) => k !== kind), kind]
+      : state.pendingRequests.filter((k) => k !== kind),
+  })),
   setSyncedPlayback: (time, isPlaying, countdown, autoAdvance, tickPosition, countInBeat) => set({
     syncedTime: time,
     syncedIsPlaying: isPlaying,

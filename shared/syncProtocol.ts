@@ -6,6 +6,17 @@
 
 export type SyncRole = 'host' | 'viewer';
 
+// --- Host requests (viewer asks, host accepts or denies) ---
+
+export type HostRequestKind = 'control' | 'nextSong';
+
+export interface HostRequest {
+  requestId: string;
+  kind: HostRequestKind;
+  peerId: string;       // requesting viewer
+  displayName: string;
+}
+
 // --- Controller commands (sent by Controller, applied by Host) ---
 
 export type ControlCommandType =
@@ -46,9 +57,18 @@ export interface ClientToServerEvents {
   // reconnects (a reconnect always gets a new socket id).
   'session:join': (payload: { role: SyncRole; displayName: string; clientId: string }) => void;
 
+  // Host requests (viewer → host via server)
+  'request:send': (payload: { kind: HostRequestKind }) => void;
+  // Host answers a pending request
+  'request:respond': (payload: { requestId: string; accept: boolean }) => void;
+
   // Controller role
+  /** Legacy: sent by older clients, handled as a 'control' request */
   'controller:request': () => void;
   'controller:release': () => void;
+  // Host grants or revokes control directly
+  'controller:grant': (payload: { peerId: string }) => void;
+  'controller:revoke': () => void;
 
   // Controller transport commands
   'control:command': (payload: ControlCommand) => void;
@@ -86,6 +106,11 @@ export interface ServerToClientEvents {
   'session:peer-joined': (payload: PeerInfo) => void;
   'session:peer-left': (payload: { peerId: string }) => void;
   'session:error': (payload: { message: string }) => void;
+
+  // Host requests
+  'request:received': (payload: HostRequest) => void;      // to host
+  'request:cancelled': (payload: { requestId: string }) => void; // to host
+  'request:resolved': (payload: { kind: HostRequestKind; accepted: boolean }) => void; // to requester
 
   // Controller role
   'controller:granted': (payload: { peerId: string }) => void;

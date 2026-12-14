@@ -7,7 +7,7 @@ import { SkipBack, Play, Pause, SkipForward, Minus, Plus } from 'lucide-react';
 import { ICON_SIZE } from '../../utils/iconSizes';
 import {
   emitControlCommand,
-  emitControllerRequest,
+  emitRequest,
   emitControllerRelease,
 } from '../../services/syncEmitter';
 import { formatTime } from '../../utils/formatTime';
@@ -41,6 +41,7 @@ export function RemoteControlView() {
   const syncedTime = useSyncStore((s) => s.syncedTime);
   const syncedIsPlaying = useSyncStore((s) => s.syncedIsPlaying);
   const isController = useSyncStore((s) => s.isController);
+  const controlRequested = useSyncStore((s) => s.pendingRequests.includes('control'));
   const syncedSetlists = useSyncStore((s) => s.syncedSetlists);
   const syncedActiveSetlistId = useSyncStore((s) => s.syncedActiveSetlistId);
 
@@ -77,8 +78,9 @@ export function RemoteControlView() {
   const handleToggleController = () => {
     if (isController) {
       emitControllerRelease();
-    } else {
-      emitControllerRequest();
+    } else if (!controlRequested && emitRequest('control')) {
+      // Waits for the host to accept or deny
+      useSyncStore.getState().setRequestPending('control', true);
     }
   };
 
@@ -137,13 +139,15 @@ export function RemoteControlView() {
       <div className='px-4 pt-3 pb-2'>
         <button
           onClick={handleToggleController}
-          className='w-full py-2 rounded-lg font-mono text-sm transition-colors'
+          disabled={controlRequested}
+          className='w-full py-2 rounded-lg font-mono text-sm transition-colors
+                     disabled:cursor-default'
           style={{
-            backgroundColor: isController ? '#dc2626' : '#6366f1',
+            backgroundColor: isController ? '#dc2626' : controlRequested ? '#475569' : '#6366f1',
             color: '#fff',
           }}
         >
-          {isController ? 'Release Control' : 'Take Control'}
+          {isController ? 'Release Control' : controlRequested ? 'Requested...' : 'Request Control'}
         </button>
       </div>
 

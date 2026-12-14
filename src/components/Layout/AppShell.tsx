@@ -27,7 +27,7 @@ import { useSetlistAdvance } from '../../hooks/useSetlistAdvance';
 import { useSyncSession } from '../../hooks/useSyncSession';
 import { useSyncBroadcast } from '../../hooks/useSyncBroadcast';
 import { useSyncStore } from '../../stores/useSyncStore';
-import { emitSongData, emitSetlistSync } from '../../services/syncEmitter';
+import { emitSongData, emitSetlistSync, emitRequest } from '../../services/syncEmitter';
 import { SyncStatus } from './SyncStatus';
 import { JoinPromptDialog } from './JoinPromptDialog';
 import { NotationPanel } from '../Tabs/NotationPanel';
@@ -122,6 +122,8 @@ export default function AppShell() {
   const syncRole = useSyncStore((s) => s.role);
   const syncStatus = useSyncStore((s) => s.status);
   const isViewer = syncStatus === 'connected' && syncRole === 'viewer';
+  const isSyncController = useSyncStore((s) => s.isController);
+  const nextSongRequested = useSyncStore((s) => s.pendingRequests.includes('nextSong'));
 
   // Viewer: always force band mode
   useEffect(() => {
@@ -819,6 +821,23 @@ const controlCommandRef = useRef<((cmd: ControlCommand) => void) | null>(null);
 
         <div className='flex-1' />
         
+        {/* Viewer: ask the host for the next song (the controller navigates directly) */}
+        {isViewer && !isSyncController && (
+          <button
+            onClick={() => {
+              if (!nextSongRequested && emitRequest('nextSong')) {
+                useSyncStore.getState().setRequestPending('nextSong', true);
+              }
+            }}
+            disabled={nextSongRequested}
+            className='shrink-0 px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600
+                       text-slate-200 font-mono text-xs transition-colors
+                       disabled:opacity-60 disabled:cursor-default disabled:hover:bg-slate-700'
+          >
+            {nextSongRequested ? 'Requested...' : 'Request next song'}
+          </button>
+        )}
+
         {/* Remote mode: compact and remote transport controll + choose sections or song*/}
         {isViewer && (
          <button

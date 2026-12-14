@@ -1,4 +1,4 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { openDB, type DBSchema, type IDBPDatabase, type StoreNames } from 'idb';
 import type { SongData, SectionMarker, SectionTab, TabSheet, Setlist } from '../types';
 
 // IndexedDB schema – idb uses this for type safety
@@ -41,7 +41,7 @@ interface SongLabDB extends DBSchema {
 }
 
 const DB_NAME = 'songlab';
-const DB_VERSION = 8;
+const DB_VERSION = 9;
 
 let dbInstance: IDBPDatabase<SongLabDB> | null = null;
 
@@ -75,6 +75,25 @@ async function getDB(): Promise<IDBPDatabase<SongLabDB>> {
       if (oldVersion < 8) {
         db.createObjectStore('setlists', { keyPath: 'id' });
       }
+
+      // Version 9: repair. Creates every store missing from an inconsistent
+      // earlier schema (e.g. a dev build that reached version 8 without the
+      // setlists store). Existing stores and their data are left untouched.
+      const has = (name: StoreNames<SongLabDB>) => db.objectStoreNames.contains(name);
+      if (!has('songs')) db.createObjectStore('songs', { keyPath: 'id' });
+      if (!has('markers')) {
+        db.createObjectStore('markers', { keyPath: 'id' }).createIndex('by-song', 'songId');
+      }
+      if (!has('tabs')) {
+        db.createObjectStore('tabs', { keyPath: 'id' }).createIndex('by-song', 'songId');
+      }
+      if (!has('tabSheets')) {
+        db.createObjectStore('tabSheets', { keyPath: 'id' }).createIndex('by-song', 'songId');
+      }
+      if (!has('config')) db.createObjectStore('config', { keyPath: 'key' });
+      if (!has('audioFiles')) db.createObjectStore('audioFiles', { keyPath: 'songId' });
+      if (!has('gpFiles')) db.createObjectStore('gpFiles', { keyPath: 'songId' });
+      if (!has('setlists')) db.createObjectStore('setlists', { keyPath: 'id' });
     },
   });
 

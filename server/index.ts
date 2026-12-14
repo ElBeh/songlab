@@ -13,6 +13,7 @@ import type {
   SetlistSyncPayload,
   SessionSnapshot,
   SyncRole,
+  HostRequestKind,
 } from '../shared/syncProtocol.js';
 
 // --- Config ---
@@ -286,6 +287,16 @@ let playbackState: PlaybackState | null = null;
 let songData: SongDataPayload | null = null;
 let setlistData: SetlistSyncPayload | null = null;
 
+// Pending host requests: at most one per peer and kind. Ignoring repeats
+// while one is pending also acts as rate limit.
+interface PendingRequest {
+  requestId: string;
+  kind: HostRequestKind;
+  peerId: string;
+}
+const pendingRequests = new Map<string, PendingRequest>();
+let requestCounter = 0;
+
 function isHost(socketId: string): boolean {
   return socketId === hostId;
 }
@@ -304,6 +315,81 @@ function findStaleSocketId(clientId: string, currentSocketId: string): string | 
     if (id === clientId && socketId !== currentSocketId) return socketId;
   }
   return null;
+}
+
+function findPendingRequest(peerId: string, kind: HostRequestKind): PendingRequest | null {
+  for (const request of pendingRequests.values()) {
+    if (request.peerId === peerId && request.kind === kind) return request;
+  }
+  return null;
+}
+
+/** Drop a pending request and tell the host to remove its prompt. */
+function cancelRequest(request: PendingRequest): void {
+  pendingRequests.delete(request.requestId);
+  if (hostId !== null) {
+    io.to(hostId).emit('request:cancelled', { requestId: request.requestId });
+  }
+}
+
+function cancelRequestsOf(peerId: string, kind?: HostRequestKind): void {
+  for (const request of [...pendingRequests.values()]) {
+    if (request.peerId === peerId && (kind === undefined || request.kind === kind)) {
+      cancelRequest(request);
+    }
+  }
+}
+
+/** Forward a viewer request to the host (deduplicated per peer and kind). */
+function submitRequest(socketId: string, kind: HostRequestKind): void {
+  const peer = peers.get(socketId);
+  if (!peer || isHost(socketId)) return;
+
+  if (hostId === null) {
+    if (kind === 'control') {
+      io.to(socketId).emit('controller:denied', { reason: 'No host in session' });
+    } else {
+      io.to(socketId).emit('request:resolved', { kind, accepted: false });
+    }
+    return;
+  }
+
+  if (kind === 'control' && isController(socketId)) return;
+  if (findPendingRequest(socketId, kind)) return;
+
+  requestCounter += 1;
+  const request: PendingRequest = { requestId: `req-${requestCounter}`, kind, peerId: socketId };
+  pendingRequests.set(request.requestId, request);
+  io.to(hostId).emit('request:received', { ...request, displayName: peer.displayName });
+  console.log(`[sync] ${peer.displayName} requested ${kind}`);
+}
+
+/** Make a peer the controller. A new grant replaces the current controller. */
+function grantController(peerId: string): void {
+  const peer = peers.get(peerId);
+  if (!peer || isHost(peerId) || controllerId === peerId) return;
+
+  if (controllerId !== null) {
+    const previous = peers.get(controllerId);
+    if (previous) previous.canControl = false;
+  }
+
+  controllerId = peerId;
+  peer.canControl = true;
+  // A pending control request of the new controller is settled now
+  cancelRequestsOf(peerId, 'control');
+  io.emit('controller:granted', { peerId });
+  console.log(`[sync] ${peer.displayName} became controller`);
+}
+
+function releaseController(): void {
+  if (controllerId === null) return;
+  const releasedId = controllerId;
+  const peer = peers.get(releasedId);
+  if (peer) peer.canControl = false;
+  controllerId = null;
+  io.emit('controller:released', { peerId: releasedId });
+  console.log(`[sync] ${peer?.displayName ?? releasedId} released controller`);
 }
 
 function buildSnapshot(socketId: string, role: SyncRole): SessionSnapshot {
@@ -347,6 +433,10 @@ io.on('connection', (socket) => {
     if (staleId !== null) {
       peers.delete(staleId);
       clientIds.delete(staleId);
+      // Pending requests stay valid and now belong to the new socket
+      for (const request of pendingRequests.values()) {
+        if (request.peerId === staleId) request.peerId = socket.id;
+      }
       io.emit('session:peer-left', { peerId: staleId });
     }
 
@@ -390,40 +480,52 @@ io.on('connection', (socket) => {
     console.log(`[sync] ${displayName} joined as ${assignedRole} (${socket.id})`);
   });
 
-  // --- Controller role (mutex, first-come-first-served) ---
+  // --- Host requests ---
 
-  socket.on('controller:request', () => {
-    if (isHost(socket.id)) return;
+  socket.on('request:send', ({ kind }) => {
+    if (kind !== 'control' && kind !== 'nextSong') return;
+    submitRequest(socket.id, kind);
+  });
 
-    if (controllerId !== null) {
-      socket.emit('controller:denied', { reason: 'Another controller is already active' });
+  socket.on('request:respond', ({ requestId, accept }) => {
+    if (!isHost(socket.id)) return;
+    const request = pendingRequests.get(requestId);
+    if (!request) return;
+    pendingRequests.delete(requestId);
+
+    if (request.kind === 'control') {
+      if (accept) {
+        grantController(request.peerId);
+      } else {
+        io.to(request.peerId).emit('controller:denied', { reason: 'Host declined the control request' });
+      }
       return;
     }
 
-    controllerId = socket.id;
-    const peer = peers.get(socket.id);
-    if (peer) {
-      peer.canControl = true;
-      peers.set(socket.id, peer);
-    }
+    // nextSong: the host navigates itself on accept; only inform the requester
+    io.to(request.peerId).emit('request:resolved', { kind: request.kind, accepted: accept });
+  });
 
-    socket.emit('controller:granted', { peerId: socket.id });
-    socket.broadcast.emit('controller:granted', { peerId: socket.id });
-    console.log(`[sync] ${peer?.displayName ?? socket.id} became controller`);
+  // --- Controller role (one controller, granted by the host) ---
+
+  // Legacy event from older clients: handled as a control request
+  socket.on('controller:request', () => {
+    submitRequest(socket.id, 'control');
   });
 
   socket.on('controller:release', () => {
     if (!isController(socket.id)) return;
+    releaseController();
+  });
 
-    const peer = peers.get(socket.id);
-    if (peer) {
-      peer.canControl = false;
-      peers.set(socket.id, peer);
-    }
+  socket.on('controller:grant', ({ peerId }) => {
+    if (!isHost(socket.id)) return;
+    grantController(peerId);
+  });
 
-    controllerId = null;
-    io.emit('controller:released', { peerId: socket.id });
-    console.log(`[sync] ${peer?.displayName ?? socket.id} released controller`);
+  socket.on('controller:revoke', () => {
+    if (!isHost(socket.id)) return;
+    releaseController();
   });
 
   // --- Controller commands (forwarded to host) ---
@@ -513,14 +615,24 @@ io.on('connection', (socket) => {
     peers.delete(socket.id);
     io.emit('session:peer-left', { peerId: socket.id });
 
+    cancelRequestsOf(socket.id);
+
     if (isController(socket.id)) {
-      controllerId = null;
-      io.emit('controller:released', { peerId: socket.id });
+      releaseController();
       console.log(`[sync] Controller disconnected (${reason}). Controller role released.`);
     }
 
     if (isHost(socket.id)) {
       hostId = null;
+      // Nobody left to answer pending requests: tell the requesters
+      for (const request of pendingRequests.values()) {
+        if (request.kind === 'control') {
+          io.to(request.peerId).emit('controller:denied', { reason: 'Host left the session' });
+        } else {
+          io.to(request.peerId).emit('request:resolved', { kind: request.kind, accepted: false });
+        }
+      }
+      pendingRequests.clear();
       // Clear the session snapshot: without a host the cached playback,
       // song, and setlist data are orphaned — late joiners would otherwise
       // receive a stale welcome snapshot from a session that no longer runs.

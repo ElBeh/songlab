@@ -4,6 +4,7 @@ import { useMidiStore } from '../../stores/useMidiStore';
 import { isMidiSupported } from '../../services/midiService';
 import { MidiSettingsDialog } from './MidiSettingsDialog';
 import { QrJoinDialog } from './QrJoinDialog';
+import { emitControllerGrant, emitControllerRevoke } from '../../services/syncEmitter';
 import type { SyncRole } from '../../../shared/syncProtocol';
 
 interface SyncStatusProps {
@@ -15,6 +16,7 @@ export function SyncStatus({ onConnect, onDisconnect }: SyncStatusProps) {
   const status = useSyncStore((s) => s.status);
   const role = useSyncStore((s) => s.role);
   const peers = useSyncStore((s) => s.peers);
+  const controllerId = useSyncStore((s) => s.controllerId);
   const error = useSyncStore((s) => s.error);
   const connectedServerUrl = useSyncStore((s) => s.serverUrl);
 
@@ -118,13 +120,32 @@ export function SyncStatus({ onConnect, onDisconnect }: SyncStatusProps) {
                 <span className='text-[10px] font-mono text-slate-500 uppercase'>
                   Connected ({peerCount})
                 </span>
-                {peers.map((p) => (
-                  <div key={p.peerId} className='flex items-center gap-2 text-xs font-mono'>
-                    <span className='w-1.5 h-1.5 rounded-full bg-green-500' />
-                    <span className='text-slate-300 truncate'>{p.displayName}</span>
-                    <span className='text-slate-600 text-[10px]'>{p.role}</span>
-                  </div>
-                ))}
+                {peers.map((p) => {
+                  // controllerId is the live source; PeerInfo.canControl is
+                  // only a join-time snapshot
+                  const isPeerController = p.peerId === controllerId;
+                  const canManageControl = role === 'host' && p.role !== 'host';
+                  return (
+                    <div key={p.peerId} className='flex items-center gap-2 text-xs font-mono'>
+                      <span className='w-1.5 h-1.5 rounded-full bg-green-500' />
+                      <span className='text-slate-300 truncate'>{p.displayName}</span>
+                      <span className='text-slate-600 text-[10px]'>
+                        {isPeerController ? 'controller' : p.role}
+                      </span>
+                      {canManageControl && (
+                        <button
+                          onClick={() => (isPeerController
+                            ? emitControllerRevoke()
+                            : emitControllerGrant(p.peerId))}
+                          className='ml-auto shrink-0 px-1.5 py-0.5 rounded text-[10px]
+                                     bg-slate-700 hover:bg-slate-600 text-slate-300 transition-colors'
+                        >
+                          {isPeerController ? 'Revoke' : 'Give control'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <button

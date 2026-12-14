@@ -10,7 +10,8 @@ import { useSyncStore } from '../stores/useSyncStore';
 import { useSongStore } from '../stores/useSongStore';
 import { useTabStore } from '../stores/useTabStore';
 import { useTempoStore } from '../stores/useTempoStore';
-import { setSyncSocket, runAsRemote } from '../services/syncEmitter';
+import { setSyncSocket, runAsRemote, emitRequestResponse } from '../services/syncEmitter';
+import { useToastStore } from '../stores/useToastStore';
 import type { SongData, SectionMarker, SectionTab, TabSheet, SetlistItem } from '../types';
 import { useSetlistStore } from '../stores/useSetlistStore';
 
@@ -100,6 +101,9 @@ export function useSyncSession({
     // current role instead of the one chosen in the connect dialog.
     let joinRole: SyncRole = role;
 
+    // Host side: requestId → toast id, so a cancelled request removes its prompt
+    const requestToasts = new Map<string, string>();
+
     // --- Lifecycle events ---
 
     // socket.io fires 'connect' on the initial connection and on every
@@ -109,8 +113,16 @@ export function useSyncSession({
       socket.emit('session:join', { role: joinRole, displayName, clientId: CLIENT_ID });
     });
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason) => {
       setStatus('disconnected');
+      // Leaving on purpose ends all open request prompts. On a transient
+      // drop they stay: the server keeps them for a reconnecting host.
+      if (reason === 'io client disconnect') {
+        for (const toastId of requestToasts.values()) {
+          useToastStore.getState().removeToast(toastId);
+        }
+        requestToasts.clear();
+      }
     });
 
     socket.io.on('reconnect_attempt', () => {
@@ -208,14 +220,62 @@ export function useSyncSession({
       setError(message);
     });
 
+    // --- Host requests (host side) ---
+
+    socket.on('request:received', ({ requestId, kind, displayName }) => {
+      const message = kind === 'control'
+        ? `${displayName} requests control`
+        : `${displayName} requests the next song`;
+
+      const answer = (accept: boolean) => {
+        requestToasts.delete(requestId);
+        emitRequestResponse(requestId, accept);
+        // Reuse the host's remote command path instead of a second
+        // navigation implementation
+        if (accept && kind === 'nextSong') {
+          onControlCommandRef.current?.({ type: 'nextSong' });
+        }
+      };
+
+      const toastId = useToastStore.getState().addActionToast(message, [
+        { label: 'Accept', onClick: () => answer(true) },
+        { label: 'Deny', onClick: () => answer(false) },
+      ]);
+      requestToasts.set(requestId, toastId);
+    });
+
+    socket.on('request:cancelled', ({ requestId }) => {
+      const toastId = requestToasts.get(requestId);
+      if (toastId === undefined) return;
+      requestToasts.delete(requestId);
+      useToastStore.getState().removeToast(toastId);
+    });
+
+    // --- Host requests (requester side) ---
+
+    socket.on('request:resolved', ({ kind, accepted }) => {
+      useSyncStore.getState().setRequestPending(kind, false);
+      if (kind === 'nextSong') {
+        useToastStore.getState().addToast(
+          accepted ? 'Host accepted: next song' : 'Host declined the next song request',
+          accepted ? 'success' : 'info',
+        );
+      }
+    });
+
     // --- Controller events ---
 
     socket.on('controller:granted', ({ peerId }) => {
       setController(peerId);
+      if (peerId === useSyncStore.getState().peerId) {
+        useSyncStore.getState().setRequestPending('control', false);
+      }
     });
 
+    // Shown as toast: the error field is only visible while disconnected
     socket.on('controller:denied', ({ reason }) => {
-      setError(reason);
+      useSyncStore.getState().setRequestPending('control', false);
+      useToastStore.getState().addToast(reason, 'info');
     });
 
     socket.on('controller:released', () => {
