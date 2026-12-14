@@ -19,6 +19,19 @@ import {
 import { useToastStore } from './useToastStore';
 import { resolveTab, tabKey, type ResolvedTab } from '../utils/tabScope';
 
+/**
+ * Pick the sheet to show: the first sheet matching the user's last-used
+ * sheet type, otherwise the first sheet. Expects sheets sorted by order.
+ * Shared by local loading and remote sync so both follow the same preference.
+ */
+export function pickPreferredSheetId(
+  sortedSheets: TabSheet[],
+  preferredType: string | null,
+): string | null {
+  const match = preferredType ? sortedSheets.find((s) => s.type === preferredType) : null;
+  return match?.id ?? sortedSheets[0]?.id ?? null;
+}
+
 interface TabStore {
   // --- State ---
   tabs: Record<string, SectionTab>;           // key: tabKey(scopeId, sheetId)
@@ -114,10 +127,10 @@ export const useTabStore = create<TabStore>((set, get) => ({
     try {
       const sheets = await getTabSheetsForSong(songId);
       const sorted = sheets.sort((a, b) => a.order - b.order);
-      // Prefer sheet matching the user's last-used type, fallback to first
-      const preferred = get().preferredSheetType;
-      const match = preferred ? sorted.find((s) => s.type === preferred) : null;
-      set({ sheets: sorted, activeSheetId: match?.id ?? sorted[0]?.id ?? null });
+      set({
+        sheets: sorted,
+        activeSheetId: pickPreferredSheetId(sorted, get().preferredSheetType),
+      });
     } catch (error) {
       console.error('Failed to load tab sheets:', error);
       useToastStore.getState().addToast('Could not load tab sheets', 'error');
@@ -210,7 +223,7 @@ export const useTabStore = create<TabStore>((set, get) => ({
       set({
         tabs: tabMap,
         sheets: sortedSheets,
-        activeSheetId: sortedSheets[0]?.id ?? null,
+        activeSheetId: pickPreferredSheetId(sortedSheets, get().preferredSheetType),
         activeMarkerId,
       });
     } catch (error) {

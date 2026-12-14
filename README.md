@@ -102,6 +102,7 @@ Everything stays on your device — songs, files, and settings are stored locall
 - Remote Controller: control the host's transport and browse all setlists from a smartphone
 - Auto-advance to next song with configurable countdown
 - GP files and all song data transferred to viewers automatically
+- Viewers keep their own setlists: the host's order appears in a separate "Band Sync" setlist and your previous setlist returns after disconnecting
 - No audio streaming — designed for live rehearsal in a shared room
 
 ### MIDI Input
@@ -231,8 +232,7 @@ See [Run locally](#run-locally-solo-or-band-sync) for the server setup.
 ## Roadmap
 
 - **Multi-track notation** — render several instrument tracks at once
-- **Fretboard editor / chord lookup** — interactive fretboard for chord voicings and identification (voicing lookup, generator and chord identification already exist from the songbook)
-- **Band Sync enhancements** — mDNS auto-discovery, host promotion, presenter mode
+- **Band Sync enhancements** — request next song, host-granted playback control, host promotion when the host disconnects, stable `.local` server address
 - **ESP32 footpedal** — dedicated WiFi/BLE hardware controller
 - **Tauri desktop app** — native installer with bundled sync server (no terminal required)
 

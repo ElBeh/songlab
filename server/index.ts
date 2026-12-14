@@ -12,6 +12,7 @@ import type {
   SongDataPayload,
   SetlistSyncPayload,
   SessionSnapshot,
+  SyncRole,
 } from '../shared/syncProtocol.js';
 
 // --- Config ---
@@ -275,6 +276,9 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
 // --- Session state (in-memory, single room) ---
 
 const peers = new Map<string, PeerInfo>();
+// socket id → client id. Server-internal: lets a reconnecting client (new
+// socket id, same client id) take over the role of its previous socket.
+const clientIds = new Map<string, string>();
 let hostId: string | null = null;
 let controllerId: string | null = null;
 let activeSongId: string | null = null;
@@ -294,6 +298,27 @@ function canControl(socketId: string): boolean {
   return isHost(socketId) || isController(socketId);
 }
 
+/** Find a previous socket of the same client that is still registered. */
+function findStaleSocketId(clientId: string, currentSocketId: string): string | null {
+  for (const [socketId, id] of clientIds) {
+    if (id === clientId && socketId !== currentSocketId) return socketId;
+  }
+  return null;
+}
+
+function buildSnapshot(socketId: string, role: SyncRole): SessionSnapshot {
+  return {
+    peerId: socketId,
+    role,
+    peers: Array.from(peers.values()),
+    activeSongId,
+    playback: playbackState,
+    songData,
+    setlist: setlistData,
+    controllerId,
+  };
+}
+
 // --- Connection handling ---
 
 io.on('connection', (socket) => {
@@ -301,38 +326,66 @@ io.on('connection', (socket) => {
 
   // --- Join session ---
 
-  socket.on('session:join', ({ role, displayName }) => {
+  socket.on('session:join', ({ role, displayName, clientId }) => {
+    // Repeated join on the same socket: keep the assigned role and only
+    // resend the welcome snapshot. Re-evaluating the role here would
+    // downgrade a host, because hostId already points to this socket.
+    const existing = peers.get(socket.id);
+    if (existing) {
+      socket.emit('session:welcome', buildSnapshot(socket.id, existing.role));
+      console.log(`[sync] ${existing.displayName} re-sent join (${socket.id}), role kept`);
+      return;
+    }
+
+    // Reconnect of a known client: the previous socket may still be
+    // registered until the server's ping timeout detects it. The new socket
+    // takes over the previous socket's host and controller roles.
+    const staleId = clientId ? findStaleSocketId(clientId, socket.id) : null;
+    const tookOverHost = staleId !== null && staleId === hostId;
+    const tookOverController = staleId !== null && staleId === controllerId;
+
+    if (staleId !== null) {
+      peers.delete(staleId);
+      clientIds.delete(staleId);
+      io.emit('session:peer-left', { peerId: staleId });
+    }
+
     // First joiner with role 'host' becomes the host.
     // If a host already exists, downgrade to viewer.
-    const assignedRole = (role === 'host' && hostId === null) ? 'host' : 'viewer';
+    const assignedRole: SyncRole =
+      tookOverHost || (role === 'host' && hostId === null) ? 'host' : 'viewer';
 
     if (assignedRole === 'host') {
       hostId = socket.id;
+    }
+    if (tookOverController) {
+      controllerId = socket.id;
     }
 
     const peer: PeerInfo = {
       peerId: socket.id,
       displayName,
       role: assignedRole,
-      canControl: assignedRole === 'host',
+      canControl: assignedRole === 'host' || tookOverController,
     };
     peers.set(socket.id, peer);
+    if (clientId) clientIds.set(socket.id, clientId);
 
     // Send snapshot to the joining client
-    const snapshot: SessionSnapshot = {
-      peerId: socket.id,
-      role: assignedRole,
-      peers: Array.from(peers.values()),
-      activeSongId,
-      playback: playbackState,
-      songData,
-      setlist: setlistData,
-      controllerId,
-    };
-    socket.emit('session:welcome', snapshot);
+    socket.emit('session:welcome', buildSnapshot(socket.id, assignedRole));
 
     // Notify everyone else
     socket.broadcast.emit('session:peer-joined', peer);
+    if (tookOverController) {
+      socket.broadcast.emit('controller:granted', { peerId: socket.id });
+    }
+
+    // Close the previous socket last. Its disconnect handler finds no
+    // registered peer anymore and leaves the session state untouched.
+    if (staleId !== null) {
+      io.sockets.sockets.get(staleId)?.disconnect(true);
+      console.log(`[sync] ${displayName} reconnected, replaced stale socket ${staleId}`);
+    }
 
     console.log(`[sync] ${displayName} joined as ${assignedRole} (${socket.id})`);
   });
@@ -448,6 +501,15 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', (reason) => {
     const peer = peers.get(socket.id);
+    clientIds.delete(socket.id);
+
+    // Not registered: either never joined, or replaced by a reconnect of
+    // the same client (roles already transferred to the new socket).
+    if (!peer) {
+      console.log(`[sync] Unregistered socket ${socket.id} disconnected (${reason})`);
+      return;
+    }
+
     peers.delete(socket.id);
     io.emit('session:peer-left', { peerId: socket.id });
 

@@ -16,6 +16,22 @@ import { useSetlistStore } from '../stores/useSetlistStore';
 
 type SyncSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
+// Stable per page load: lets the server recognize this client after a
+// reconnect, which always arrives on a new socket id. Not crypto.randomUUID,
+// because that is only available in secure contexts and the app is usually
+// served over plain http on the local network.
+const CLIENT_ID = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+/**
+ * Return a viewer to its own local state after leaving a session: the
+ * previously active setlist and the full local song library (the synced
+ * song list replaced it in memory). No-op for setlists if never synced.
+ */
+async function restoreLocalLibrary(): Promise<void> {
+  useSetlistStore.getState().leaveBandSync();
+  await useSongStore.getState().loadAllSongs();
+}
+
 interface UseSyncSessionOptions {
   /** Called when the server selects a different song */
   onSongSelect?: (songId: string) => void;
@@ -79,11 +95,18 @@ export function useSyncSession({
     socketRef.current = socket;
     setSyncSocket(socket);
 
+    // Role used for (re)joining. Starts with the requested role and follows
+    // the role the server actually assigned, so a reconnect rejoins with the
+    // current role instead of the one chosen in the connect dialog.
+    let joinRole: SyncRole = role;
+
     // --- Lifecycle events ---
 
+    // socket.io fires 'connect' on the initial connection and on every
+    // reconnect, so this is the single place that joins the session.
     socket.on('connect', () => {
       setStatus('connecting'); // Still waiting for session:welcome
-      socket.emit('session:join', { role, displayName });
+      socket.emit('session:join', { role: joinRole, displayName, clientId: CLIENT_ID });
     });
 
     socket.on('disconnect', () => {
@@ -94,14 +117,10 @@ export function useSyncSession({
       setStatus('connecting');
     });
 
-    socket.io.on('reconnect', () => {
-      // Re-join after reconnect
-      socket.emit('session:join', { role, displayName });
-    });
-
     socket.io.on('reconnect_failed', () => {
       setError('Reconnection failed');
       setStatus('disconnected');
+      void restoreLocalLibrary();
     });
 
     socket.on('connect_error', (err) => {
@@ -139,16 +158,16 @@ export function useSyncSession({
       );
       runAsRemote(async () => {
         useSongStore.getState().applyRemoteSongs(payload.songs as SongData[]);
-        await useSetlistStore.getState().setActiveItems(
-          payload.songOrder as SetlistItem[],
-          payload.activeSetlistName ?? undefined,
-        );
+        // Host order goes into the dedicated Band Sync setlist, never into
+        // the viewer's own setlists
+        await useSetlistStore.getState().applyBandSyncItems(payload.songOrder as SetlistItem[]);
       });
     }
 
     // --- Session events ---
 
     socket.on('session:welcome', (snapshot) => {
+      joinRole = snapshot.role;
       setSession(snapshot.peerId, snapshot.role, snapshot.peers);
 
       // Restore controller state from snapshot
@@ -157,6 +176,10 @@ export function useSyncSession({
       } else {
         clearController();
       }
+
+      // The snapshot data originates from the host. A host that rejoins after
+      // a reconnect receives its own earlier state and must not re-apply it.
+      if (snapshot.role === 'host') return;
 
       // Apply setlist first (so song store has all songs)
       if (snapshot.setlist) {
@@ -272,6 +295,7 @@ export function useSyncSession({
     }
     setSyncSocket(null);
     reset();
+    void restoreLocalLibrary();
   }, [reset]);
 
   // Cleanup on unmount

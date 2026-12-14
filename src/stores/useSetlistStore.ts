@@ -30,10 +30,18 @@ function generateId(): string {
   return `setlist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+/** Fixed id of the setlist that mirrors the host's order on a Band Sync viewer */
+export const BAND_SYNC_SETLIST_ID = 'band-sync';
+const BAND_SYNC_SETLIST_NAME = 'Band Sync';
+
 interface SetlistStore {
   // --- State ---
   setlists: Setlist[];
   activeSetlistId: string | null;
+  /** True while the Band Sync setlist was activated by an incoming sync */
+  inBandSync: boolean;
+  /** Setlist that was active before entering Band Sync (restored on leave) */
+  preBandSyncSetlistId: string | null;
 
   // --- Derived ---
   getActiveSetlist: () => Setlist | null;
@@ -71,11 +79,13 @@ interface SetlistStore {
   copySongToSetlist: (songId: string, targetSetlistId: string) => Promise<void>;
   moveSongToSetlist: (songId: string, targetSetlistId: string) => Promise<void>;
 
-  // --- Bulk update (for sync) ---
-  /** Replace the active setlist's items. Creates a setlist (using `name`,
-   *  falling back to 'Default') when none exists — e.g. a Band Sync viewer
-   *  receiving a payload on a fresh profile. */
-  setActiveItems: (items: SetlistItem[], name?: string) => Promise<void>;
+  // --- Band Sync (viewer) ---
+  /** Write the host's order into the dedicated Band Sync setlist (created on
+   *  demand) and activate it. The user's own setlists are never modified. */
+  applyBandSyncItems: (items: SetlistItem[]) => Promise<void>;
+  /** Restore the setlist that was active before Band Sync. No-op if Band
+   *  Sync was never entered. The Band Sync setlist itself is kept. */
+  leaveBandSync: () => void;
 }
 
 /** Persist a single setlist to IndexedDB */
@@ -114,6 +124,8 @@ export const useSetlistStore = create<SetlistStore>((set, get) => {
   return {
   setlists: [],
   activeSetlistId: null,
+  inBandSync: false,
+  preBandSyncSetlistId: null,
 
   // --- Derived ---
 
@@ -159,7 +171,9 @@ export const useSetlistStore = create<SetlistStore>((set, get) => {
               (a, b) => (orderIndex.get(a.id) ?? Infinity) - (orderIndex.get(b.id) ?? Infinity),
             )
           : existing;
-        set({ setlists: sorted, activeSetlistId: sorted[0].id });
+        // Start on the user's own setlist, not on a Band Sync leftover
+        const firstOwn = sorted.find((sl) => sl.id !== BAND_SYNC_SETLIST_ID) ?? sorted[0];
+        set({ setlists: sorted, activeSetlistId: firstOwn.id });
         return;
       }
 
@@ -383,16 +397,47 @@ export const useSetlistStore = create<SetlistStore>((set, get) => {
     await get().removeSongFromSetlist(songId, activeSetlistId);
   },
 
-  // --- Bulk update (for sync) ---
+  // --- Band Sync (viewer) ---
 
-  setActiveItems: async (items, name) => {
-    // Lazy-create a setlist when none exists (mirrors addSongToActiveSetlist).
-    // Without this, a viewer with an empty local library silently drops the
-    // synced song order because mutateActiveSetlist is a no-op.
-    if (!get().getActiveSetlist()) {
-      await get().createSetlist(name ?? 'Default');
-    }
-    await mutateActiveSetlist((active) => ({ ...active, items }));
+  applyBandSyncItems: async (items) => {
+    const { setlists, activeSetlistId, inBandSync } = get();
+    const existing = setlists.find((s) => s.id === BAND_SYNC_SETLIST_ID);
+    const bandSyncSetlist: Setlist = existing
+      ? { ...existing, items }
+      : {
+          id: BAND_SYNC_SETLIST_ID,
+          name: BAND_SYNC_SETLIST_NAME,
+          items,
+          isDefault: false,
+          createdAt: Date.now(),
+        };
+
+    set((state) => ({
+      setlists: existing
+        ? state.setlists.map((s) => (s.id === BAND_SYNC_SETLIST_ID ? bandSyncSetlist : s))
+        : [...state.setlists, bandSyncSetlist],
+      activeSetlistId: BAND_SYNC_SETLIST_ID,
+      inBandSync: true,
+      // Remember the user's setlist only when entering, not on every sync
+      preBandSyncSetlistId: inBandSync ? state.preBandSyncSetlistId : activeSetlistId,
+    }));
+    await persistSetlist(bandSyncSetlist);
+  },
+
+  leaveBandSync: () => {
+    const { inBandSync, preBandSyncSetlistId, setlists } = get();
+    if (!inBandSync) return;
+
+    // The remembered setlist may have been deleted in the meantime
+    const restoreId = setlists.some((s) => s.id === preBandSyncSetlistId)
+      ? preBandSyncSetlistId
+      : (setlists.find((s) => s.id !== BAND_SYNC_SETLIST_ID)?.id ?? null);
+
+    set({
+      activeSetlistId: restoreId,
+      inBandSync: false,
+      preBandSyncSetlistId: null,
+    });
   },
   };
 });

@@ -42,7 +42,9 @@ export interface PlaybackState {
 
 export interface ClientToServerEvents {
   // Connection / role
-  'session:join': (payload: { role: SyncRole; displayName: string }) => void;
+  // clientId is stable per page load and identifies a client across socket
+  // reconnects (a reconnect always gets a new socket id).
+  'session:join': (payload: { role: SyncRole; displayName: string; clientId: string }) => void;
 
   // Controller role
   'controller:request': () => void;

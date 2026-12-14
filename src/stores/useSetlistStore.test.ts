@@ -3,7 +3,7 @@
 // refactor keeps behavior identical.
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useSetlistStore } from './useSetlistStore';
+import { useSetlistStore, BAND_SYNC_SETLIST_ID } from './useSetlistStore';
 import type { SetlistItem } from '../types';
 
 const store = () => useSetlistStore.getState();
@@ -69,19 +69,81 @@ describe('useSetlistStore item operations', () => {
     await store().renameSetlist(id, 'Renamed');
     expect(store().getActiveSetlist()?.name).toBe('Renamed');
   });
+});
 
-  it('replaces all items via setActiveItems', async () => {
-    const items: SetlistItem[] = [{ type: 'song', songId: 'z' }];
-    await store().setActiveItems(items);
-    expect(store().getActiveItems()).toEqual(items);
+describe('useSetlistStore Band Sync', () => {
+  const hostOrder: SetlistItem[] = [{ type: 'song', songId: 'host-1' }];
+  const ownItems: SetlistItem[] = [{ type: 'song', songId: 'own-1' }];
+
+  beforeEach(async () => {
+    useSetlistStore.setState({
+      setlists: [],
+      activeSetlistId: null,
+      inBandSync: false,
+      preBandSyncSetlistId: null,
+    });
+    await store().createSetlist('Own');
+    await store().replaceSetlistItems(store().activeSetlistId!, ownItems);
   });
 
-  it('creates a setlist when none exists (Band Sync viewer, fresh profile)', async () => {
+  it('writes the host order into the Band Sync setlist and activates it', async () => {
+    await store().applyBandSyncItems(hostOrder);
+    expect(store().activeSetlistId).toBe(BAND_SYNC_SETLIST_ID);
+    expect(store().getActiveItems()).toEqual(hostOrder);
+  });
+
+  it('never modifies the user\'s own setlist', async () => {
+    const ownId = store().activeSetlistId!;
+    await store().applyBandSyncItems(hostOrder);
+    const own = store().setlists.find((s) => s.id === ownId);
+    expect(own?.items).toEqual(ownItems);
+  });
+
+  it('reuses the Band Sync setlist on repeated syncs', async () => {
+    await store().applyBandSyncItems(hostOrder);
+    const update: SetlistItem[] = [{ type: 'song', songId: 'host-2' }];
+    await store().applyBandSyncItems(update);
+    expect(store().setlists.filter((s) => s.id === BAND_SYNC_SETLIST_ID)).toHaveLength(1);
+    expect(store().getActiveItems()).toEqual(update);
+  });
+
+  it('restores the previously active setlist on leave', async () => {
+    const ownId = store().activeSetlistId!;
+    await store().applyBandSyncItems(hostOrder);
+    await store().applyBandSyncItems(hostOrder);
+    store().leaveBandSync();
+    expect(store().activeSetlistId).toBe(ownId);
+    expect(store().inBandSync).toBe(false);
+  });
+
+  it('keeps the Band Sync setlist after leaving', async () => {
+    await store().applyBandSyncItems(hostOrder);
+    store().leaveBandSync();
+    expect(store().setlists.some((s) => s.id === BAND_SYNC_SETLIST_ID)).toBe(true);
+  });
+
+  it('falls back to another own setlist if the remembered one was deleted', async () => {
+    const firstId = store().activeSetlistId!;
+    const secondId = await store().createSetlist('Second');
+    store().switchSetlist(firstId);
+    await store().applyBandSyncItems(hostOrder);
+    await store().deleteSetlist(firstId);
+    store().leaveBandSync();
+    expect(store().activeSetlistId).toBe(secondId);
+  });
+
+  it('works on a fresh profile without own setlists', async () => {
     useSetlistStore.setState({ setlists: [], activeSetlistId: null });
-    const items: SetlistItem[] = [{ type: 'song', songId: 's1' }];
-    await store().setActiveItems(items, 'Gig A');
-    expect(store().getActiveItems()).toEqual(items);
-    expect(store().getActiveSetlist()?.name).toBe('Gig A');
+    await store().applyBandSyncItems(hostOrder);
+    expect(store().getActiveItems()).toEqual(hostOrder);
+    store().leaveBandSync();
+    expect(store().activeSetlistId).toBeNull();
+  });
+
+  it('is a no-op to leave without having entered Band Sync', () => {
+    const ownId = store().activeSetlistId;
+    store().leaveBandSync();
+    expect(store().activeSetlistId).toBe(ownId);
   });
 });
 
